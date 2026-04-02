@@ -1,0 +1,13 @@
+# Credentials – NIEMALS einchecken!
+credentials/
+.env
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+.python-version
+venv/
+.venv/
+*.egg-info/
+dist/
