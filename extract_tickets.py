@@ -2,15 +2,12 @@
 """
 Bahnticket-Extraktor – Steuererklärung 2025
 ============================================
-Durchsucht zwei E-Mail-Konten nach Bahnticket-PDFs,
-prüft ob ein Reisedatum in 2025 enthalten ist und
-lädt gefundene Tickets in einen Google Drive Ordner hoch.
+Durchsucht Gmail (Anna.ritz00@gmail.com) und legata.cc (IMAP)
+nach Bahnticket-PDFs mit Reisedaten in 2025 und speichert sie
+direkt in einen Google Drive Ordner (via Google Drive for Desktop).
 
-Konten:
-  • Anna.ritz00@gmail.com  → Gmail API (OAuth2)
-  • Anna.ritz@legata.cc    → IMAP (App-Passwort)
-
-Setup: siehe README oder Kommentare unten.
+Läuft auf demselben Mac wie der Pitch Deck Processor.
+Nutzt dieselben credentials.json / token.pickle Dateien.
 """
 
 import base64
@@ -19,77 +16,71 @@ import imaplib
 import io
 import os
 import re
+import pickle
 import email
 from email.header import decode_header
 from pathlib import Path
 
 import pdfplumber
-from dotenv import load_dotenv
 from google.auth.transport.requests import Request
-from google.oauth2 import service_account
 from google.oauth2.credentials import Credentials
 from google_auth_oauthlib.flow import InstalledAppFlow
 from googleapiclient.discovery import build
-from googleapiclient.http import MediaIoBaseUpload
 
-load_dotenv()
+# ── Konfiguration ─────────────────────────────────────────────────────────────
 
-# ── Pfade & Scopes ────────────────────────────────────────────────────────────
-CREDENTIALS_DIR   = Path("credentials")
-GMAIL_OAUTH_FILE  = CREDENTIALS_DIR / "gmail_oauth_credentials.json"   # OAuth2 Client-ID JSON (aus Google Cloud Console)
-GMAIL_TOKEN_FILE  = CREDENTIALS_DIR / "gmail_token.json"               # Wird automatisch erzeugt
-DRIVE_SA_FILE     = CREDENTIALS_DIR / "drive_service_account.json"     # Service-Account JSON
+GMAIL_SCOPES     = ["https://www.googleapis.com/auth/gmail.readonly"]
+CREDENTIALS_FILE = Path(os.getenv("CREDENTIALS_FILE", "credentials.json"))
+TOKEN_FILE       = Path(os.getenv("TOKEN_FILE", "bahnticket_token.pickle"))
 
-GMAIL_SCOPES = ["https://www.googleapis.com/auth/gmail.readonly"]
-DRIVE_SCOPES = ["https://www.googleapis.com/auth/drive.file"]
+# Speicherort: Google Drive for Desktop Pfad
+# Setzen per: export BAHN_TICKETS_FOLDER="/Users/.../Google Drive/..."
+TICKETS_FOLDER = Path(
+    os.getenv(
+        "BAHN_TICKETS_FOLDER",
+        os.path.expanduser("~/Google Drive/My Drive/Bahntickets 2025"),
+    )
+)
 
-DRIVE_FOLDER_NAME = "Bahntickets 2025"
-
-# ── IMAP-Konfiguration (legata.cc) ────────────────────────────────────────────
-# Werte aus .env laden oder Defaults verwenden
+# IMAP für legata.cc (aus Umgebungsvariablen oder .env)
 IMAP_HOST = os.getenv("IMAP_HOST", "mail.legata.cc")
 IMAP_PORT = int(os.getenv("IMAP_PORT", "993"))
 IMAP_USER = os.getenv("IMAP_USER", "Anna.ritz@legata.cc")
-IMAP_PASS = os.getenv("IMAP_PASS", "")          # App-Passwort in .env eintragen!
+IMAP_PASS = os.getenv("IMAP_PASS", "")
 
 # ── Ticket-Erkennung ──────────────────────────────────────────────────────────
-# Bekannte Absender von Bahntickets
+
 TRAIN_SENDERS = [
     "bahn.de", "deutschebahn.com", "db.de", "oebb.at", "sbb.ch",
     "eurostar.com", "thalys.com", "flixtrain.de", "interrail.eu",
     "raileurope.com", "westbahn.at", "nightjet", "pkp.pl", "trenitalia.com",
-    "renfe.com", "sncf.com", "tgv-lyria.com", "benerail.com",
+    "renfe.com", "sncf.com", "benerail.com",
 ]
 
-# Schlüsselwörter in E-Mail-Betreff
 TRAIN_KEYWORDS = [
     "buchungsbestätigung", "buchungsbestaetigung", "fahrkarte", "fahrschein",
     "bahnticket", "zugticket", "db ticket", "bahn ticket", "reisebestätigung",
     "booking confirmation", "train ticket", "your ticket", "ihr ticket",
     "deutsche bahn", "db bahn", "nightjet", "eurocity", "intercity",
     "ice ", "ic ", "ec ", "railjet", "sparpreis", "flexpreis",
-    "streckenticket", "nahverkehr", "fernverkehr",
 ]
 
 
 # ── Hilfsfunktionen ───────────────────────────────────────────────────────────
 
 def decode_header_str(value: str) -> str:
-    """Dekodiert einen codierten E-Mail-Header (z. B. =?utf-8?...)."""
     parts = decode_header(value or "")
     result = []
     for chunk, enc in parts:
         if isinstance(chunk, bytes):
             result.append(chunk.decode(enc or "utf-8", errors="replace"))
         else:
-            result.append(chunk)
+            result.append(str(chunk))
     return " ".join(result)
 
 
 def is_train_ticket_email(subject: str, sender: str) -> bool:
-    """Gibt True zurück wenn Betreff oder Absender auf ein Bahnticket hindeuten."""
-    s = subject.lower()
-    f = sender.lower()
+    s, f = subject.lower(), sender.lower()
     return (
         any(kw in s for kw in TRAIN_KEYWORDS)
         or any(domain in f for domain in TRAIN_SENDERS)
@@ -97,11 +88,7 @@ def is_train_ticket_email(subject: str, sender: str) -> bool:
 
 
 def pdf_contains_2025(pdf_bytes: bytes) -> bool:
-    """
-    Gibt True zurück wenn im PDF-Text das Jahr 2025 vorkommt
-    (z. B. Reisedatum 15.03.2025 oder 2025-03-15).
-    Bei nicht lesbaren PDFs wird True zurückgegeben (sicherer Fallback).
-    """
+    """True wenn das PDF das Jahr 2025 enthält. Bei unlesbaren PDFs: True (sicherer Fallback)."""
     try:
         with pdfplumber.open(io.BytesIO(pdf_bytes)) as pdf:
             for page in pdf.pages:
@@ -110,106 +97,78 @@ def pdf_contains_2025(pdf_bytes: bytes) -> bool:
                     return True
         return False
     except Exception as exc:
-        print(f"    ⚠  PDF nicht lesbar ({exc}) – wird trotzdem eingeschlossen")
-        return True   # Im Zweifel mitnehmen
+        print(f"    ⚠  PDF nicht lesbar ({exc}) – wird trotzdem gespeichert")
+        return True
 
 
 def file_hash(data: bytes) -> str:
-    """SHA-256-Hash zur Duplikaterkennung."""
-    return hashlib.sha256(data).hexdigest()
+    return hashlib.sha256(data).hexdigest()[:16]
 
 
-def flatten_mime_parts(parts: list) -> list:
-    """Gibt alle MIME-Parts eines Gmail-Messages rekursiv zurück."""
+def flatten_parts(parts: list) -> list:
     flat = []
-    for part in parts:
-        flat.append(part)
-        if "parts" in part:
-            flat.extend(flatten_mime_parts(part["parts"]))
+    for p in parts:
+        flat.append(p)
+        if "parts" in p:
+            flat.extend(flatten_parts(p["parts"]))
     return flat
 
 
-# ── Google Drive ──────────────────────────────────────────────────────────────
+def save_pdf(filename: str, pdf_bytes: bytes) -> bool:
+    """Speichert PDF in TICKETS_FOLDER. Gibt False zurück wenn Datei schon existiert."""
+    TICKETS_FOLDER.mkdir(parents=True, exist_ok=True)
+    dest = TICKETS_FOLDER / filename
 
-def get_drive_service():
-    """Erstellt einen Drive-Service via Service Account."""
-    if not DRIVE_SA_FILE.exists():
-        raise FileNotFoundError(
-            f"Service-Account-Datei nicht gefunden: {DRIVE_SA_FILE}\n"
-            "Bitte aus der Google Cloud Console herunterladen und dort ablegen."
-        )
-    creds = service_account.Credentials.from_service_account_file(
-        str(DRIVE_SA_FILE), scopes=DRIVE_SCOPES
-    )
-    return build("drive", "v3", credentials=creds)
+    # Dateiname bereinigen
+    safe_name = re.sub(r'[<>:"/\\|?*]', "_", filename)
+    dest = TICKETS_FOLDER / safe_name
 
+    if dest.exists():
+        print(f"    ⤼ Bereits vorhanden: {safe_name}")
+        return False
 
-def get_or_create_drive_folder(service, name: str) -> str:
-    """Gibt die Folder-ID zurück; legt den Ordner an, falls er nicht existiert."""
-    query = (
-        f"name='{name}' and "
-        "mimeType='application/vnd.google-apps.folder' and "
-        "trashed=false"
-    )
-    resp = service.files().list(q=query, fields="files(id, name)").execute()
-    existing = resp.get("files", [])
-    if existing:
-        print(f"  Drive-Ordner '{name}' existiert bereits (ID: {existing[0]['id']})")
-        return existing[0]["id"]
-
-    metadata = {"name": name, "mimeType": "application/vnd.google-apps.folder"}
-    folder = service.files().create(body=metadata, fields="id").execute()
-    print(f"  Drive-Ordner '{name}' erstellt (ID: {folder['id']})")
-    return folder["id"]
-
-
-def upload_to_drive(service, folder_id: str, filename: str, pdf_bytes: bytes) -> str:
-    """Lädt eine PDF-Datei in den angegebenen Drive-Ordner hoch."""
-    metadata = {"name": filename, "parents": [folder_id]}
-    media    = MediaIoBaseUpload(io.BytesIO(pdf_bytes), mimetype="application/pdf")
-    file     = service.files().create(
-        body=metadata, media_body=media, fields="id, name"
-    ).execute()
-    print(f"    ✓ Hochgeladen: {file['name']}  (Drive-ID: {file['id']})")
-    return file["id"]
+    dest.write_bytes(pdf_bytes)
+    print(f"    ✓ Gespeichert: {safe_name}")
+    return True
 
 
 # ── Gmail API ─────────────────────────────────────────────────────────────────
 
 def get_gmail_service():
-    """Erstellt einen Gmail-Service via OAuth2 (Browser-Login beim ersten Mal)."""
-    if not GMAIL_OAUTH_FILE.exists():
-        raise FileNotFoundError(
-            f"OAuth2-Client-Credentials nicht gefunden: {GMAIL_OAUTH_FILE}\n"
-            "Bitte aus der Google Cloud Console herunterladen (OAuth 2.0 Client-ID,\n"
-            "Typ: Desktop-App) und dort ablegen."
-        )
+    """Gmail-Service via OAuth2 – nutzt dieselben credentials.json wie der Pitch Deck Processor."""
     creds = None
-    if GMAIL_TOKEN_FILE.exists():
-        creds = Credentials.from_authorized_user_file(str(GMAIL_TOKEN_FILE), GMAIL_SCOPES)
+    if TOKEN_FILE.exists():
+        with open(TOKEN_FILE, "rb") as f:
+            creds = pickle.load(f)
 
     if not creds or not creds.valid:
         if creds and creds.expired and creds.refresh_token:
             creds.refresh(Request())
         else:
+            if not CREDENTIALS_FILE.exists():
+                raise FileNotFoundError(
+                    f"credentials.json nicht gefunden: {CREDENTIALS_FILE}\n"
+                    "Bitte dieselbe Datei wie beim Pitch Deck Processor verwenden."
+                )
             flow = InstalledAppFlow.from_client_secrets_file(
-                str(GMAIL_OAUTH_FILE), GMAIL_SCOPES
+                str(CREDENTIALS_FILE), GMAIL_SCOPES
             )
             creds = flow.run_local_server(port=0)
-        CREDENTIALS_DIR.mkdir(parents=True, exist_ok=True)
-        GMAIL_TOKEN_FILE.write_text(creds.to_json())
+        with open(TOKEN_FILE, "wb") as f:
+            pickle.dump(creds, f)
 
     return build("gmail", "v1", credentials=creds)
 
 
-def extract_pdfs_gmail(service, uploaded_hashes: set) -> list[tuple[str, bytes]]:
-    """Durchsucht Gmail nach Bahnticket-PDFs (ab 2024, damit auch Vorausbuchungen erfasst werden)."""
-    results: list[tuple[str, bytes]] = []
+def process_gmail(service, seen_hashes: set) -> int:
+    """Extrahiert Bahnticket-PDFs aus Gmail und speichert sie lokal."""
+    saved = 0
 
+    # Emails seit 2024 (Vorausbuchungen einschließen)
     query    = "has:attachment filename:pdf after:2024/01/01"
     response = service.users().messages().list(userId="me", q=query, maxResults=500).execute()
     messages = response.get("messages", [])
-    print(f"\n[Gmail] {len(messages)} E-Mails mit PDF-Anhängen seit 2024 gefunden")
+    print(f"\n[Gmail] {len(messages)} E-Mails mit PDF-Anhängen seit 2024")
 
     for meta in messages:
         msg = service.users().messages().get(
@@ -223,10 +182,9 @@ def extract_pdfs_gmail(service, uploaded_hashes: set) -> list[tuple[str, bytes]]
         if not is_train_ticket_email(subject, sender):
             continue
 
-        print(f"  → {subject[:70]}")
-        print(f"     Von: {sender[:60]}")
+        print(f"\n  → {subject[:70]}")
 
-        for part in flatten_mime_parts(msg["payload"].get("parts", [])):
+        for part in flatten_parts(msg["payload"].get("parts", [])):
             filename = part.get("filename", "")
             if not filename.lower().endswith(".pdf"):
                 continue
@@ -241,48 +199,47 @@ def extract_pdfs_gmail(service, uploaded_hashes: set) -> list[tuple[str, bytes]]
             pdf_bytes = base64.urlsafe_b64decode(att["data"])
             h         = file_hash(pdf_bytes)
 
-            if h in uploaded_hashes:
-                print(f"    ⤼ Duplikat übersprungen: {filename}")
+            if h in seen_hashes:
+                print(f"    ⤼ Duplikat: {filename}")
                 continue
 
             if pdf_contains_2025(pdf_bytes):
-                results.append((filename, pdf_bytes))
-                uploaded_hashes.add(h)
-                print(f"    ✓ 2025-Datum gefunden: {filename}")
+                if save_pdf(filename, pdf_bytes):
+                    saved += 1
+                seen_hashes.add(h)
             else:
                 print(f"    ⤼ Kein 2025-Datum: {filename}")
 
-    return results
+    return saved
 
 
 # ── IMAP (legata.cc) ──────────────────────────────────────────────────────────
 
-def extract_pdfs_imap(uploaded_hashes: set) -> list[tuple[str, bytes]]:
-    """Durchsucht das IMAP-Konto (legata.cc) nach Bahnticket-PDFs."""
-    results: list[tuple[str, bytes]] = []
+def process_imap(seen_hashes: set) -> int:
+    """Extrahiert Bahnticket-PDFs aus legata.cc via IMAP."""
+    saved = 0
 
     if not IMAP_PASS:
         print(
-            "\n[IMAP] IMAP_PASS ist nicht gesetzt.\n"
-            "       Bitte in der .env-Datei eintragen → Anna.ritz@legata.cc wird übersprungen."
+            "\n[IMAP] IMAP_PASS nicht gesetzt – Anna.ritz@legata.cc wird übersprungen.\n"
+            "       Bitte in ~/.zshrc eintragen:\n"
+            "       export IMAP_PASS='dein-app-passwort'"
         )
-        return results
+        return 0
 
     try:
-        print(f"\n[IMAP] Verbinde mit {IMAP_HOST}:{IMAP_PORT} als {IMAP_USER} …")
+        print(f"\n[IMAP] Verbinde mit {IMAP_HOST} als {IMAP_USER} …")
         mail = imaplib.IMAP4_SSL(IMAP_HOST, IMAP_PORT)
         mail.login(IMAP_USER, IMAP_PASS)
         mail.select("INBOX")
 
-        # E-Mails seit Anfang 2024 (Vorausbuchungen einschließen)
         _, data = mail.search(None, 'SINCE "1-Jan-2024"')
-        msg_ids = data[0].split()
-        print(f"[IMAP] {len(msg_ids)} E-Mails seit 2024 in INBOX")
+        ids     = data[0].split()
+        print(f"[IMAP] {len(ids)} E-Mails seit 2024 in INBOX")
 
-        for num in msg_ids:
+        for num in ids:
             _, raw_data = mail.fetch(num, "(RFC822)")
-            raw_email   = raw_data[0][1]
-            msg         = email.message_from_bytes(raw_email)
+            msg         = email.message_from_bytes(raw_data[0][1])
 
             subject = decode_header_str(msg.get("Subject", ""))
             sender  = msg.get("From", "")
@@ -290,16 +247,13 @@ def extract_pdfs_imap(uploaded_hashes: set) -> list[tuple[str, bytes]]:
             if not is_train_ticket_email(subject, sender):
                 continue
 
-            print(f"  → {subject[:70]}")
-            print(f"     Von: {sender[:60]}")
+            print(f"\n  → {subject[:70]}")
 
             for part in msg.walk():
-                content_type = part.get_content_type()
-                filename     = part.get_filename()
-
-                is_pdf = (
-                    content_type == "application/pdf"
-                    or (filename and filename.lower().endswith(".pdf"))
+                ct       = part.get_content_type()
+                filename = part.get_filename()
+                is_pdf   = ct == "application/pdf" or (
+                    filename and filename.lower().endswith(".pdf")
                 )
                 if not is_pdf:
                     continue
@@ -309,27 +263,27 @@ def extract_pdfs_imap(uploaded_hashes: set) -> list[tuple[str, bytes]]:
                     continue
 
                 h = file_hash(pdf_bytes)
-                if h in uploaded_hashes:
-                    print(f"    ⤼ Duplikat übersprungen: {filename}")
+                if h in seen_hashes:
+                    print(f"    ⤼ Duplikat: {filename}")
                     continue
 
-                safe_filename = filename or f"ticket_{h[:8]}.pdf"
+                safe_filename = filename or f"ticket_{h}.pdf"
                 if pdf_contains_2025(pdf_bytes):
-                    results.append((safe_filename, pdf_bytes))
-                    uploaded_hashes.add(h)
-                    print(f"    ✓ 2025-Datum gefunden: {safe_filename}")
+                    if save_pdf(safe_filename, pdf_bytes):
+                        saved += 1
+                    seen_hashes.add(h)
                 else:
-                    print(f"    ⤼ Kein 2025-Datum: {safe_filename}")
+                    print(f"    ⤼ Kein 2025-Datum: {filename}")
 
         mail.logout()
 
     except imaplib.IMAP4.error as exc:
-        print(f"\n[IMAP] Authentifizierungsfehler: {exc}")
-        print("       Bitte IMAP_HOST, IMAP_USER und IMAP_PASS in .env prüfen.")
+        print(f"\n[IMAP] Login-Fehler: {exc}")
+        print("       IMAP_HOST, IMAP_USER und IMAP_PASS in ~/.zshrc prüfen.")
     except Exception as exc:
-        print(f"\n[IMAP] Unerwarteter Fehler: {exc}")
+        print(f"\n[IMAP] Fehler: {exc}")
 
-    return results
+    return saved
 
 
 # ── Hauptprogramm ─────────────────────────────────────────────────────────────
@@ -338,37 +292,25 @@ def main():
     print("=" * 65)
     print("   Bahnticket-Extraktor  –  Steuererklärung 2025")
     print("=" * 65)
+    print(f"\n Speicherort: {TICKETS_FOLDER}")
 
-    CREDENTIALS_DIR.mkdir(parents=True, exist_ok=True)
+    seen_hashes: set[str] = set()
+    total = 0
 
-    # Google Drive vorbereiten
-    print("\n[Drive] Verbinde mit Google Drive …")
-    drive_svc = get_drive_service()
-    folder_id = get_or_create_drive_folder(drive_svc, DRIVE_FOLDER_NAME)
-
-    uploaded_hashes: set[str]              = set()
-    all_pdfs:        list[tuple[str, bytes]] = []
-
-    # --- Gmail ---
-    print("\n[Gmail] Verbinde mit Gmail API …")
+    # Gmail
+    print("\n[Gmail] Verbinde …")
     try:
-        gmail_svc  = get_gmail_service()
-        gmail_pdfs = extract_pdfs_gmail(gmail_svc, uploaded_hashes)
-        all_pdfs.extend(gmail_pdfs)
+        svc   = get_gmail_service()
+        total += process_gmail(svc, seen_hashes)
     except FileNotFoundError as exc:
         print(f"\n[Gmail] Übersprungen: {exc}")
 
-    # --- IMAP legata.cc ---
-    imap_pdfs = extract_pdfs_imap(uploaded_hashes)
-    all_pdfs.extend(imap_pdfs)
-
-    # --- Upload ---
-    print(f"\n[Upload] {len(all_pdfs)} Ticket(s) werden nach Drive hochgeladen …")
-    for filename, pdf_bytes in all_pdfs:
-        upload_to_drive(drive_svc, folder_id, filename, pdf_bytes)
+    # IMAP legata.cc
+    total += process_imap(seen_hashes)
 
     print(f"\n{'=' * 65}")
-    print(f"  Fertig! {len(all_pdfs)} Bahnticket(s) in '{DRIVE_FOLDER_NAME}' gespeichert.")
+    print(f"  Fertig! {total} neue Bahnticket(s) gespeichert.")
+    print(f"  Ordner: {TICKETS_FOLDER}")
     print(f"{'=' * 65}\n")
 
 

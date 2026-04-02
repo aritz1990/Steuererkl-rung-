@@ -1,40 +1,47 @@
 # Steuererklärung – Bahnticket-Extraktor
 
-Extrahiert automatisch Bahnticket-PDFs aus zwei E-Mail-Konten und lädt sie in Google Drive hoch – gefiltert auf Reisedaten in **2025**.
+Speichert Bahnticket-PDFs aus zwei E-Mail-Konten direkt in einen Google Drive Ordner –
+gefiltert auf Reisedaten in **2025**. Läuft auf demselben Mac wie der Pitch Deck Processor.
 
-## Einmalig: Setup (ca. 15 Minuten)
+## Setup (einmalig, ~5 Minuten)
 
-### 1. Python-Abhängigkeiten installieren
+### 1. In den Pitch Deck Processor Ordner wechseln und Abhängigkeiten installieren
 ```bash
-pip install -r requirements.txt
+cd ~/pitch-deck-processor   # oder wo auch immer der Ordner liegt
+./venv/bin/pip install pdfplumber
 ```
 
-### 2. Google Cloud Projekt einrichten
-1. Öffne [console.cloud.google.com](https://console.cloud.google.com)
-2. Neues Projekt erstellen (z. B. „Steuererklärung")
-3. Folgende APIs aktivieren: **Gmail API** und **Google Drive API**
-
-### 3. OAuth2-Credentials für Gmail (Anna.ritz00@gmail.com)
-1. Cloud Console → „APIs & Dienste" → „Anmeldedaten"
-2. „Anmeldedaten erstellen" → „OAuth-Client-ID" → Typ: **Desktop-App**
-3. JSON herunterladen → als `credentials/gmail_oauth_credentials.json` speichern
-
-### 4. Service Account für Google Drive
-1. Cloud Console → „Anmeldedaten" → „Dienstkonto erstellen"
-2. Schlüssel erstellen (JSON) → als `credentials/drive_service_account.json` speichern
-3. **Wichtig:** Den Drive-Ordner „Bahntickets 2025" mit der Service-Account-E-Mail teilen  
-   (wird automatisch erstellt – danach im Drive freigeben: Rechtsklick → Freigabe → Service-Account-E-Mail hinzufügen)
-
-### 5. IMAP-Passwort für legata.cc
+### 2. Dieses Skript dort ablegen
 ```bash
-cp .env.example .env
-# .env öffnen und IMAP_PASS eintragen (App-Passwort des E-Mail-Anbieters)
+cp /pfad/zu/extract_tickets.py ~/pitch-deck-processor/
 ```
-> Falls `mail.legata.cc` nicht der richtige IMAP-Server ist, `IMAP_HOST` in der `.env` anpassen.
+
+### 3. Drive-Ordner Pfad setzen
+```bash
+echo 'export BAHN_TICKETS_FOLDER="/Users/DEIN_NAME/Library/CloudStorage/GoogleDrive-DEINE_EMAIL/My Drive/Bahntickets 2025"' >> ~/.zshrc
+source ~/.zshrc
+```
+> Tipp: In Finder zu Google Drive navigieren, Ordner erstellen, dann Rechtsklick → "Pfad kopieren"
+
+### 4. IMAP-Passwort für Anna.ritz@legata.cc
+```bash
+echo 'export IMAP_PASS="dein-app-passwort"' >> ~/.zshrc
+source ~/.zshrc
+```
+> Falls der IMAP-Server nicht `mail.legata.cc` ist: `export IMAP_HOST="richtiger.server.de"` ebenfalls eintragen.
 
 ## Ausführen
+
 ```bash
-python extract_tickets.py
+cd ~/pitch-deck-processor
+./venv/bin/python3 extract_tickets.py
 ```
-Beim ersten Start öffnet sich ein Browser-Fenster für den Gmail-Login.  
-Anschließend werden alle Bahnticket-PDFs mit einem 2025-Datum in den Drive-Ordner **„Bahntickets 2025"** hochgeladen.
+
+Beim ersten Start öffnet sich ein Browser-Fenster für den Gmail-Login (Anna.ritz00@gmail.com).
+Danach läuft das Skript durch und speichert alle gefundenen Tickets in den Drive-Ordner.
+
+## Als geplante Aufgabe einrichten
+
+In Claude Code (im pitch-deck-processor Ordner):
+
+> "Erstelle einen scheduled task der `./venv/bin/python3 extract_tickets.py` einmal täglich ausführt"
