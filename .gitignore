@@ -1,0 +1,13 @@
+# Google OAuth tokens and credentials – never commit these
+credentials.json
+token.json
+.env
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+dist/
+build/

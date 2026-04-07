@@ -1,0 +1,52 @@
+import os
+from dotenv import load_dotenv
+
+load_dotenv()
+
+# Google OAuth scopes required
+SCOPES = [
+    "https://www.googleapis.com/auth/gmail.readonly",
+    "https://www.googleapis.com/auth/gmail.modify",   # to mark emails as processed
+    "https://www.googleapis.com/auth/tasks",
+    "https://www.googleapis.com/auth/calendar",
+]
+
+# Path to OAuth credentials file downloaded from Google Cloud Console
+CREDENTIALS_FILE = os.getenv("GOOGLE_CREDENTIALS_FILE", "credentials.json")
+
+# Token file (auto-generated after first login)
+TOKEN_FILE = os.getenv("GOOGLE_TOKEN_FILE", "token.json")
+
+# Calendar settings
+CALENDAR_REMINDER_EMAIL = "Anna.ritz@legata.cc"
+CALENDAR_ID = "primary"                 # Use "primary" or a specific calendar ID
+REMINDER_DAYS_BEFORE_DUE = 3           # How many days before due date to set the reminder
+DEFAULT_DAYS_UNTIL_DUE = 14            # Assumed due window if no due date found in email
+
+# Google Tasks settings
+TASKS_LIST_NAME = "Bill Payments"       # Name of the task list to use / create
+
+# Gmail label applied to emails already processed (prevents duplicates)
+PROCESSED_LABEL = "BillAutomated"
+
+# Bill detection keywords (German + English)
+BILL_KEYWORDS_SUBJECT = [
+    # German
+    "rechnung", "mahnung", "zahlungsaufforderung", "fällig", "fälligkeit",
+    "zahlung", "gebühr", "beitrag", "abrechnung", "invoice", "kontoauszug",
+    # English
+    "invoice", "bill", "payment due", "amount due", "statement",
+    "please pay", "overdue", "reminder", "payment reminder",
+]
+
+BILL_KEYWORDS_BODY = [
+    # German
+    "zu zahlen bis", "zahlbar bis", "bitte zahlen sie", "gesamtbetrag",
+    "rechnungsbetrag", "fälligkeitsdatum", "überweisen sie bitte",
+    # English
+    "please pay by", "due date", "due by", "total amount due",
+    "payment is due", "amount payable", "kindly pay",
+]
+
+# Senders to always treat as bills (e.g. your electricity provider)
+TRUSTED_BILL_SENDERS: list[str] = os.getenv("TRUSTED_BILL_SENDERS", "").split(",")
