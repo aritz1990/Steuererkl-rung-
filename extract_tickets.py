@@ -6,8 +6,9 @@ Durchsucht Gmail (Anna.ritz00@gmail.com) und legata.cc (IMAP)
 nach Bahnticket-PDFs mit Reisedaten in 2025 und speichert sie
 direkt in einen Google Drive Ordner (via Google Drive for Desktop).
 
-Läuft auf demselben Mac wie der Pitch Deck Processor.
-Nutzt dieselben credentials.json / token.pickle Dateien.
+Credentials und Token werden außerhalb aller Repos gespeichert:
+  ~/.config/google-legata/credentials.json  ← OAuth-Client (einmalig)
+  ~/.config/google-legata/bahnticket_token.pickle ← Auto-generiert beim ersten Login
 """
 
 import base64
@@ -29,9 +30,13 @@ from googleapiclient.discovery import build
 
 # ── Konfiguration ─────────────────────────────────────────────────────────────
 
-GMAIL_SCOPES     = ["https://www.googleapis.com/auth/gmail.readonly"]
-CREDENTIALS_FILE = Path(os.getenv("CREDENTIALS_FILE", "credentials.json"))
-TOKEN_FILE       = Path(os.getenv("TOKEN_FILE", "bahnticket_token.pickle"))
+GMAIL_SCOPES = ["https://www.googleapis.com/auth/gmail.readonly"]
+
+# Both files live outside any repository – neither this folder nor
+# pitch-deck-processor is polluted with credentials or tokens.
+_SHARED_DIR      = Path.home() / ".config" / "google-legata"
+CREDENTIALS_FILE = Path(os.getenv("CREDENTIALS_FILE", str(_SHARED_DIR / "credentials.json")))
+TOKEN_FILE       = Path(os.getenv("TOKEN_FILE",        str(_SHARED_DIR / "bahnticket_token.pickle")))
 
 # Speicherort: Google Drive for Desktop Pfad
 # Setzen per: export BAHN_TICKETS_FOLDER="/Users/.../Google Drive/..."
@@ -135,7 +140,16 @@ def save_pdf(filename: str, pdf_bytes: bytes) -> bool:
 # ── Gmail API ─────────────────────────────────────────────────────────────────
 
 def get_gmail_service():
-    """Gmail-Service via OAuth2 – nutzt dieselben credentials.json wie der Pitch Deck Processor."""
+    """Gmail-Service via OAuth2. Credentials und Token aus ~/.config/google-legata/."""
+    if not CREDENTIALS_FILE.exists():
+        raise FileNotFoundError(
+            f"\ncredentials.json nicht gefunden: {CREDENTIALS_FILE}\n\n"
+            "Einmalige Einrichtung:\n"
+            "  mkdir -p ~/.config/google-legata\n"
+            "  # OAuth-Client-JSON von Google Cloud Console herunterladen und speichern als:\n"
+            f"  # {CREDENTIALS_FILE}\n"
+        )
+
     creds = None
     if TOKEN_FILE.exists():
         with open(TOKEN_FILE, "rb") as f:
@@ -145,15 +159,11 @@ def get_gmail_service():
         if creds and creds.expired and creds.refresh_token:
             creds.refresh(Request())
         else:
-            if not CREDENTIALS_FILE.exists():
-                raise FileNotFoundError(
-                    f"credentials.json nicht gefunden: {CREDENTIALS_FILE}\n"
-                    "Bitte dieselbe Datei wie beim Pitch Deck Processor verwenden."
-                )
             flow = InstalledAppFlow.from_client_secrets_file(
                 str(CREDENTIALS_FILE), GMAIL_SCOPES
             )
             creds = flow.run_local_server(port=0)
+        TOKEN_FILE.parent.mkdir(parents=True, exist_ok=True)
         with open(TOKEN_FILE, "wb") as f:
             pickle.dump(creds, f)
 
