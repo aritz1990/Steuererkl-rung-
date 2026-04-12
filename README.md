@@ -25,46 +25,42 @@ Already-processed emails are tagged with the Gmail label **BillAutomated** so th
 
 ---
 
-## Setup
+## Credentials strategy — all repos stay clean
 
-### 1. Shared credentials (keep repos clean)
-
-This project shares the **same GCP project** as your `pitch-deck-processor`, but
-stores credentials **outside both repositories** so neither is polluted.
+Everything Google-related lives in **one shared folder outside all repositories**:
 
 ```
 ~/.config/google-legata/
-    credentials.json   ← one file, used by both projects
+    credentials.json          ← OAuth client (downloaded once from Google Cloud Console)
+    admin_token.json          ← auto-generated on first login (gmail + tasks + calendar)
+    bahnticket_token.pickle   ← used by the train ticket extractor (gmail readonly)
 ```
 
-Run this once in Terminal:
+No tokens, no credentials inside any project folder. Ever.
+
+---
+
+## Setup
+
+### 1. Create the shared folder and add credentials
 
 ```bash
 mkdir -p ~/.config/google-legata
-cp ~/pitch-deck-processor/credentials.json ~/.config/google-legata/credentials.json
+# Download the OAuth 2.0 Client JSON from Google Cloud Console and save it as:
+# ~/.config/google-legata/credentials.json
 ```
 
-> If you haven't downloaded `credentials.json` yet: Google Cloud Console →
-> select your existing project → **APIs & Services → Credentials →
-> your OAuth 2.0 Client ID → Download JSON** → save as above.
+> Google Cloud Console → your project → APIs & Services → Credentials →
+> your OAuth 2.0 Client ID → Download JSON → save as above.
 
-Each project keeps its **own separate token file** so OAuth scopes never clash:
+### 2. Enable the required APIs
 
-| Project | Token file |
-|---|---|
-| pitch-deck-processor | `~/pitch-deck-processor/bahnticket_token.pickle` |
-| This repo (admin) | `~/Steuererkl-rung-/token.json` *(git-ignored)* |
+On the same GCP project, make sure these three are enabled
+(APIs & Services → Library → search → Enable):
 
-### 2. Enable the two additional APIs
-
-The pitch-deck-processor already has **Gmail API** enabled.
-You only need to add these two in [Google Cloud Console](https://console.cloud.google.com/)
-on the **same project**:
-
+- **Gmail API**
 - **Google Tasks API**
 - **Google Calendar API**
-
-Go to: **APIs & Services → Library → search each name → Enable**
 
 ### 3. Install dependencies
 
@@ -89,8 +85,8 @@ cp .env.example .env
 python main.py
 ```
 
-The first run opens a browser window for Google OAuth consent (Gmail + Tasks + Calendar).
-After approval, `token.json` is saved locally and all future runs are silent.
+The first run opens a browser window for Google OAuth consent.
+After approval, `~/.config/google-legata/admin_token.json` is created and all future runs are silent.
 
 **Run continuously (poll every 5 minutes):**
 ```bash
@@ -123,7 +119,7 @@ TRUSTED_BILL_SENDERS=invoices@aws.amazon.com,noreply@telekom.de
 
 Run every 10 minutes:
 ```
-*/10 * * * * cd ~/Steuererkl-rung- && .venv/bin/python main.py >> logs/cron.log 2>&1
+*/10 * * * * cd ~/Steuererkl-rung- && .venv/bin/python main.py >> ~/logs/bill-automation.log 2>&1
 ```
 
 ## Automating on Windows (Task Scheduler)

@@ -23,9 +23,11 @@ SCOPES = [
 _DEFAULT_CREDENTIALS = Path.home() / ".config" / "google-legata" / "credentials.json"
 CREDENTIALS_FILE = Path(os.getenv("GOOGLE_CREDENTIALS_FILE", str(_DEFAULT_CREDENTIALS)))
 
-# Token file lives INSIDE this repo's working directory (git-ignored).
-# It is separate from the pitch-deck-processor token so scopes never clash.
-_DEFAULT_TOKEN = Path(__file__).parent / "token.json"
+# Token file also lives in the shared dir – outside any repository.
+# Separate filename from the train ticket token so scopes never clash:
+#   bahnticket_token.pickle → gmail.readonly only
+#   admin_token.json        → gmail + tasks + calendar
+_DEFAULT_TOKEN = Path.home() / ".config" / "google-legata" / "admin_token.json"
 TOKEN_FILE = Path(os.getenv("GOOGLE_TOKEN_FILE", str(_DEFAULT_TOKEN)))
 
 # Calendar settings
