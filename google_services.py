@@ -35,17 +35,29 @@ logger = logging.getLogger(__name__)
 
 def get_credentials() -> Credentials:
     """Return valid Google OAuth2 credentials, refreshing / prompting as needed."""
-    creds = None
+    if not CREDENTIALS_FILE.exists():
+        raise FileNotFoundError(
+            f"\ncredentials.json not found at: {CREDENTIALS_FILE}\n\n"
+            "One-time setup:\n"
+            "  mkdir -p ~/.config/google-legata\n"
+            "  # Download OAuth client JSON from Google Cloud Console and save as:\n"
+            f"  # {CREDENTIALS_FILE}\n\n"
+            "Alternatively set GOOGLE_CREDENTIALS_FILE=/path/to/credentials.json in .env\n"
+            "You can reuse the same credentials.json from your pitch-deck-processor project —\n"
+            "this repo keeps its own separate token.json so scopes never clash."
+        )
 
-    if os.path.exists(TOKEN_FILE):
-        creds = Credentials.from_authorized_user_file(TOKEN_FILE, SCOPES)
+    creds = None
+    if TOKEN_FILE.exists():
+        creds = Credentials.from_authorized_user_file(str(TOKEN_FILE), SCOPES)
 
     if not creds or not creds.valid:
         if creds and creds.expired and creds.refresh_token:
             creds.refresh(Request())
         else:
-            flow = InstalledAppFlow.from_client_secrets_file(CREDENTIALS_FILE, SCOPES)
+            flow = InstalledAppFlow.from_client_secrets_file(str(CREDENTIALS_FILE), SCOPES)
             creds = flow.run_local_server(port=0)
+        TOKEN_FILE.parent.mkdir(parents=True, exist_ok=True)
         with open(TOKEN_FILE, "w") as token:
             token.write(creds.to_json())
 

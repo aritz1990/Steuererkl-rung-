@@ -27,40 +27,70 @@ Already-processed emails are tagged with the Gmail label **BillAutomated** so th
 
 ## Setup
 
-### 1. Enable Google APIs
+### 1. Shared credentials (keep repos clean)
 
-1. Go to [Google Cloud Console](https://console.cloud.google.com/).
-2. Create a project (or select an existing one).
-3. Enable the following APIs:
-   - **Gmail API**
-   - **Google Tasks API**
-   - **Google Calendar API**
-4. Go to **APIs & Services → Credentials → Create Credentials → OAuth 2.0 Client IDs**.
-5. Choose **Desktop app**, download the JSON file, and save it as `credentials.json` in this folder.
+This project shares the **same GCP project** as your `pitch-deck-processor`, but
+stores credentials **outside both repositories** so neither is polluted.
 
-### 2. Install dependencies
+```
+~/.config/google-legata/
+    credentials.json   ← one file, used by both projects
+```
+
+Run this once in Terminal:
 
 ```bash
+mkdir -p ~/.config/google-legata
+cp ~/pitch-deck-processor/credentials.json ~/.config/google-legata/credentials.json
+```
+
+> If you haven't downloaded `credentials.json` yet: Google Cloud Console →
+> select your existing project → **APIs & Services → Credentials →
+> your OAuth 2.0 Client ID → Download JSON** → save as above.
+
+Each project keeps its **own separate token file** so OAuth scopes never clash:
+
+| Project | Token file |
+|---|---|
+| pitch-deck-processor | `~/pitch-deck-processor/bahnticket_token.pickle` |
+| This repo (admin) | `~/Steuererkl-rung-/token.json` *(git-ignored)* |
+
+### 2. Enable the two additional APIs
+
+The pitch-deck-processor already has **Gmail API** enabled.
+You only need to add these two in [Google Cloud Console](https://console.cloud.google.com/)
+on the **same project**:
+
+- **Google Tasks API**
+- **Google Calendar API**
+
+Go to: **APIs & Services → Library → search each name → Enable**
+
+### 3. Install dependencies
+
+```bash
+cd ~/Steuererkl-rung-
 python -m venv .venv
-source .venv/bin/activate        # Windows: .venv\Scripts\activate
+source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
-### 3. Configure environment
+### 4. Configure environment
 
 ```bash
 cp .env.example .env
-# Edit .env if you want to add trusted sender addresses
+# Optionally add trusted sender addresses in .env
 ```
 
-### 4. Run
+### 5. Run
 
 **Run once:**
 ```bash
 python main.py
 ```
 
-The first run opens a browser window for Google OAuth consent. After you approve, a `token.json` is saved locally and used for all future runs.
+The first run opens a browser window for Google OAuth consent (Gmail + Tasks + Calendar).
+After approval, `token.json` is saved locally and all future runs are silent.
 
 **Run continuously (poll every 5 minutes):**
 ```bash
@@ -81,7 +111,7 @@ All settings live in `config.py`:
 | `TASKS_LIST_NAME` | `Bill Payments` | Name of the Google Tasks list |
 | `PROCESSED_LABEL` | `BillAutomated` | Gmail label to avoid reprocessing |
 
-To add senders that are always treated as bills, set `TRUSTED_BILL_SENDERS` in `.env`:
+To always treat certain senders as bills regardless of keywords, add to `.env`:
 
 ```
 TRUSTED_BILL_SENDERS=invoices@aws.amazon.com,noreply@telekom.de
@@ -89,11 +119,11 @@ TRUSTED_BILL_SENDERS=invoices@aws.amazon.com,noreply@telekom.de
 
 ---
 
-## Automating with cron (Linux/Mac)
+## Automating with cron (Mac)
 
 Run every 10 minutes:
 ```
-*/10 * * * * cd /path/to/bill-automation && .venv/bin/python main.py >> logs/cron.log 2>&1
+*/10 * * * * cd ~/Steuererkl-rung- && .venv/bin/python main.py >> logs/cron.log 2>&1
 ```
 
 ## Automating on Windows (Task Scheduler)

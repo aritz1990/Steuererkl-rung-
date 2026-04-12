@@ -1,4 +1,6 @@
 import os
+import sys
+from pathlib import Path
 from dotenv import load_dotenv
 
 load_dotenv()
@@ -11,11 +13,20 @@ SCOPES = [
     "https://www.googleapis.com/auth/calendar",
 ]
 
-# Path to OAuth credentials file downloaded from Google Cloud Console
-CREDENTIALS_FILE = os.getenv("GOOGLE_CREDENTIALS_FILE", "credentials.json")
+# ---------------------------------------------------------------------------
+# Credentials: shared location outside any repository.
+# Store once at ~/.config/google-legata/credentials.json and both projects
+# (this repo + pitch-deck-processor) will use the same GCP client without
+# ever cross-polluting repo contents.
+# Override via GOOGLE_CREDENTIALS_FILE env var / .env if needed.
+# ---------------------------------------------------------------------------
+_DEFAULT_CREDENTIALS = Path.home() / ".config" / "google-legata" / "credentials.json"
+CREDENTIALS_FILE = Path(os.getenv("GOOGLE_CREDENTIALS_FILE", str(_DEFAULT_CREDENTIALS)))
 
-# Token file (auto-generated after first login)
-TOKEN_FILE = os.getenv("GOOGLE_TOKEN_FILE", "token.json")
+# Token file lives INSIDE this repo's working directory (git-ignored).
+# It is separate from the pitch-deck-processor token so scopes never clash.
+_DEFAULT_TOKEN = Path(__file__).parent / "token.json"
+TOKEN_FILE = Path(os.getenv("GOOGLE_TOKEN_FILE", str(_DEFAULT_TOKEN)))
 
 # Calendar settings
 CALENDAR_REMINDER_EMAIL = "Anna.ritz@legata.cc"
